@@ -2,140 +2,51 @@ name: Build Taka Motion APK
 
 on:
   push:
-    branches:
-      - main
-      - master
-    tags:
-      - 'v*'
   workflow_dispatch:
-    inputs:
-      build_type:
-        description: 'APK type to build'
-        required: true
-        default: 'debug'
-        type: choice
-        options:
-          - debug
-          - release
-          - both
-      publish_release:
-        description: 'Also publish APK to GitHub Releases (direct download)'
-        required: false
-        default: false
-        type: boolean
-      run_tests:
-        description: 'Run unit tests before building APK'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
 
 jobs:
   build-apk:
-    name: Build Android APK
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
 
-      - name: Accept Android SDK licenses
-        shell: bash
-        run: |
-          SDK_MANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          if [ -x "$SDK_MANAGER" ]; then
-            yes | "$SDK_MANAGER" --licenses > /dev/null 2>&1 || true
-          fi
-
-      - name: Setup Gradle caching
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Prepare debug keystore
-        shell: bash
+      - name: Prepare keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
-          else
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Run unit tests (optional)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_tests == true }}
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
-
-      - name: Build Debug APK
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_type == 'debug' || inputs.build_type == 'both' }}
+      - name: Build APK
         run: |
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
-          mkdir -p release-apks
-          cp app/build/outputs/apk/debug/app-debug.apk release-apks/TakaMotion-debug.apk
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk TakaMotion.apk
 
-      - name: Build Release APK
-        if: ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_type == 'release' || inputs.build_type == 'both')) || startsWith(github.ref, 'refs/tags/v') }}
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        shell: bash
-        run: |
-          export KEYSTORE_PATH="${GITHUB_WORKSPACE}/my-upload-key.jks"
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "Using repository release keystore secrets."
-            echo "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_PATH"
-          else
-            echo "Release secrets not configured; generating temporary upload keystore for personal APK install."
-            export STORE_PASSWORD="takamotion_temp_store"
-            export KEY_PASSWORD="takamotion_temp_store"
-            keytool -genkeypair -v \
-              -keystore "$KEYSTORE_PATH" \
-              -storepass "$STORE_PASSWORD" \
-              -alias upload \
-              -keypass "$KEY_PASSWORD" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Taka Motion,O=Taka Motion,C=BD"
-          fi
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
-          mkdir -p release-apks
-          cp app/build/outputs/apk/release/app-release.apk release-apks/TakaMotion-release.apk
-          rm -f "$KEYSTORE_PATH"
-
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: TakaMotion-APK
-          path: release-apks/*.apk
-          if-no-files-found: error
-          retention-days: 30
+          path: TakaMotion.apk
 
-      - name: Publish APK to GitHub Releases
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('apk-build-{0}', github.run_number) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/v') && format('Taka Motion {0}', github.ref_name) || format('Taka Motion APK #{0}', github.run_number) }}
-          generate_release_notes: true
-          files: release-apks/*.apk
+      - name: Publish Release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk TakaMotion.apk --clobber
+          else
+            gh release create latest-apk TakaMotion.apk --title "Taka Motion APK" --notes "Download TakaMotion.apk below"
+          fi
