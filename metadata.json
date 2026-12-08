@@ -1,0 +1,6 @@
+{
+  "name": "Taka Motion",
+  "description": "Your Money, Your Motion — Premium Bangladeshi Taka money management app with cinematic 3D currency animations, local Room storage, analytics, savings goals, and PIN privacy.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
