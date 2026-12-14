@@ -30,6 +30,7 @@ import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
 import com.example.data.local.UserPreferences
 import com.example.data.local.UserPreferencesRepository
+import com.example.data.local.UserProfileEntity
 import com.example.localization.stringsFor
 import com.example.ui.CalendarDaySummary
 import com.example.ui.CalendarMonthReport
@@ -676,5 +677,119 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("pin_error_text").assertIsDisplayed()
         composeTestRule.onNodeWithTag("pin_key_0").assertIsDisplayed()
+    }
+
+    @Test
+    fun repository_multiProfile_isolatesDataPinsAndDeletesSafely() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, TakaDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefsRepo = UserPreferencesRepository(context)
+        val repo = TakaRepository(db.takaDao(), prefsRepo)
+        try {
+            repo.ensureInitialized()
+            val initialProfiles = repo.profiles.first()
+            assertEquals(1, initialProfiles.size)
+            val firstId = initialProfiles.first().id
+
+            // Profile 1 data
+            repo.addTransaction("Rahim Salary", 50000.0, TransactionType.INCOME, "Salary")
+            repo.addSavingsGoal("Rahim Emergency", 100000.0, 10000.0, "emergency")
+            assertEquals(1, repo.transactions.first().size)
+            assertEquals(1, repo.savingsGoals.first().size)
+
+            // Create Profile 2 with its own PIN -> automatically switches to Profile 2
+            val secondId = repo.createProfile(
+                name = "Karim",
+                roleTag = "Family",
+                avatarColorIndex = 2,
+                pin = "2468"
+            )
+            assertTrue(secondId != firstId)
+            assertEquals(0, repo.transactions.first().size)
+            assertEquals(0, repo.savingsGoals.first().size)
+
+            // Add Profile 2 data
+            repo.addTransaction("Karim Shop Sale", 12000.0, TransactionType.INCOME, "Business")
+            assertEquals(1, repo.transactions.first().size)
+            assertEquals("Karim Shop Sale", repo.transactions.first().first().title)
+
+            // Verify per-profile PIN
+            val karimProfile = repo.profiles.first().first { it.id == secondId }
+            assertTrue(karimProfile.pinEnabled)
+            assertTrue(repo.verifyProfilePin(karimProfile, "2468"))
+            assertFalse(repo.verifyProfilePin(karimProfile, "1111"))
+
+            // Switch back to Profile 1 -> sees only Profile 1 data
+            assertTrue(repo.switchProfile(firstId))
+            val p1Txs = repo.transactions.first()
+            assertEquals(1, p1Txs.size)
+            assertEquals("Rahim Salary", p1Txs.first().title)
+
+            // Delete Profile 2 -> Profile 1 stays completely intact
+            assertTrue(repo.deleteProfile(secondId))
+            assertEquals(1, repo.profiles.first().size)
+            assertEquals("Rahim Salary", repo.transactions.first().first().title)
+
+            // Cannot delete the last remaining profile
+            assertFalse(repo.deleteProfile(firstId))
+            assertEquals(1, repo.profiles.first().size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun profileScreen_displaysMultipleProfilesAndAddButton() {
+        val bnStrings = stringsFor(AppLanguage.BENGALI)
+        val p1 = UserProfileEntity(id = 1L, name = "রহিম", roleTag = "ব্যক্তিগত", avatarColorIndex = 0)
+        val p2 = UserProfileEntity(id = 2L, name = "করিম", roleTag = "পরিবার", avatarColorIndex = 2, pinEnabled = true, pinHash = "abc")
+        val state = TakaUiState(
+            isInitialized = true,
+            preferences = UserPreferences(activeProfileId = 1L, userName = "রহিম", language = AppLanguage.BENGALI),
+            profiles = listOf(p1, p2),
+            activeProfile = p1
+        )
+        var switchedTo: UserProfileEntity? = null
+        var addClicked = false
+
+        composeTestRule.setContent {
+            TakaMotionTheme(darkTheme = true) {
+                ProfileScreen(
+                    uiState = state,
+                    strings = bnStrings,
+                    onSelectThemeMode = {},
+                    onSelectLanguage = {},
+                    onStartSetPin = {},
+                    onRequestChangePin = {},
+                    onRequestDisablePin = {},
+                    onUpdateUserName = {},
+                    onReplayOpening = {},
+                    onReplayCoachGuide = {},
+                    onClearAllData = {},
+                    onRequestPinThenClearAll = {},
+                    onLoadSampleData = {},
+                    onRemoveSampleData = {},
+                    onBuildCsv = { "" },
+                    onBuildJsonBackup = { "" },
+                    onRestoreJsonBackup = { true },
+                    onRestoreLatestAutoBackup = {},
+                    onSetEffectsLevel = {},
+                    onSetSoundEffects = {},
+                    onOpenHelp = {},
+                    onShowToast = {},
+                    onOpenAddProfile = { addClicked = true },
+                    onSelectProfile = { switchedTo = it }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("profile_row_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_row_2").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("profile_row_2").performClick()
+        assertEquals(2L, switchedTo?.id)
+        composeTestRule.onNodeWithTag("profile_add_new_btn").performClick()
+        assertTrue(addClicked)
     }
 }

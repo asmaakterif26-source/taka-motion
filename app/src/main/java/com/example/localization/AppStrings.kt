@@ -162,6 +162,26 @@ interface AppStrings {
     val typeResetInstruction: String
     val typeResetMismatch: String
     val resetButtonLabel: String
+    val profilesSectionTitle: String
+    val profilesSectionDesc: String
+    val switchProfileButton: String
+    val addProfileButton: String
+    val editProfileTitle: String
+    val profileNameLabel: String
+    val profileRoleLabel: String
+    val profileColorLabel: String
+    val profilePinToggleLabel: String
+    val profilePinPlaceholder: String
+    val profilePinInvalidError: String
+    val activeProfileBadge: String
+    val pinProtectedBadge: String
+    val deleteProfileTitle: String
+    val deleteProfileConfirm: String
+    val profileSwitchedToast: String
+    val profileCreatedToast: String
+    val profileDeletedToast: String
+    val enterPinForProfileTitle: String
+    val profileRolePresets: List<String>
     val localOnlyNote: String
     val versionLine: String
     val backupSectionTitle: String
@@ -463,9 +483,29 @@ private object EnglishStrings : AppStrings {
     override val replayIntro = "Replay intro"
     override val replayGuideLabel = "Replay Coach Guide"
     override val clearAllData = "Reset All Data"
-    override val typeResetInstruction = "Type RESET to confirm wiping every transaction, goal, and tool record."
+    override val typeResetInstruction = "Type RESET to confirm wiping every transaction, goal, and tool record in this profile."
     override val typeResetMismatch = "Please type RESET in capitals to proceed"
     override val resetButtonLabel = "Reset Everything"
+    override val profilesSectionTitle = "Profiles & Users"
+    override val profilesSectionDesc = "Multiple people can use this app separately with their own balance, history & optional PIN."
+    override val switchProfileButton = "Switch Profile"
+    override val addProfileButton = "Add Profile"
+    override val editProfileTitle = "Edit Profile"
+    override val profileNameLabel = "Profile name"
+    override val profileRoleLabel = "Label (optional)"
+    override val profileColorLabel = "Avatar color"
+    override val profilePinToggleLabel = "Protect this profile with a 4-digit PIN"
+    override val profilePinPlaceholder = "4-digit PIN (e.g. 1234)"
+    override val profilePinInvalidError = "Enter a valid 4-digit numeric PIN"
+    override val activeProfileBadge = "Active"
+    override val pinProtectedBadge = "PIN"
+    override val deleteProfileTitle = "Delete Profile?"
+    override val deleteProfileConfirm = "All transactions, goals, bills, and debts in \"%s\" will be permanently removed. Other profiles stay safe."
+    override val profileSwitchedToast = "Switched to %s"
+    override val profileCreatedToast = "Profile created: %s"
+    override val profileDeletedToast = "Profile deleted"
+    override val enterPinForProfileTitle = "Enter PIN for %s"
+    override val profileRolePresets = listOf("Personal", "Family", "Business", "Student")
     override val localOnlyNote = "100% offline. All records stay on this device only."
     override val versionLine = "Taka Motion 1.0"
     override val backupSectionTitle = "Export & Backup"
@@ -764,9 +804,29 @@ private object BengaliStrings : AppStrings {
     override val replayIntro = "ইন্ট্রো আবার দেখুন"
     override val replayGuideLabel = "সহজ গাইড আবার দেখুন"
     override val clearAllData = "সব ডেটা রিসেট"
-    override val typeResetInstruction = "সব লেনদেন ও তথ্য মুছতে নিচে RESET লিখুন।"
+    override val typeResetInstruction = "এই প্রোফাইলের সব লেনদেন ও তথ্য মুছতে নিচে RESET লিখুন।"
     override val typeResetMismatch = "নিশ্চিত করতে বড় হাতের অক্ষরে RESET লিখুন"
     override val resetButtonLabel = "সব মুছে ফেলুন"
+    override val profilesSectionTitle = "একাধিক প্রোফাইল"
+    override val profilesSectionDesc = "একই অ্যাপে ভিন্ন ভিন্ন ব্যক্তি আলাদা ব্যালেন্স, হিসাব ও নিজস্ব পিন নিয়ে ব্যবহার করতে পারবেন।"
+    override val switchProfileButton = "প্রোফাইল বদলান"
+    override val addProfileButton = "নতুন প্রোফাইল"
+    override val editProfileTitle = "প্রোফাইল সম্পাদনা"
+    override val profileNameLabel = "প্রোফাইলের নাম"
+    override val profileRoleLabel = "পরিচয় / ধরন (ঐচ্ছিক)"
+    override val profileColorLabel = "অ্যাভাটার রঙ"
+    override val profilePinToggleLabel = "এই প্রোফাইলে ৪-সংখ্যার পিন লক দিন"
+    override val profilePinPlaceholder = "৪ সংখ্যার পিন (যেমন ১২৩৪)"
+    override val profilePinInvalidError = "অনুগ্রহ করে ৪ সংখ্যার পিন দিন"
+    override val activeProfileBadge = "চালু"
+    override val pinProtectedBadge = "পিন"
+    override val deleteProfileTitle = "প্রোফাইল মুছবেন?"
+    override val deleteProfileConfirm = "\"%s\" প্রোফাইলের সব লেনদেন, লক্ষ্য, বিল ও দেনা-পাওনা স্থায়ীভাবে মুছে যাবে। অন্য প্রোফাইলগুলো নিরাপদ থাকবে।"
+    override val profileSwitchedToast = "%s প্রোফাইলে যাওয়া হয়েছে"
+    override val profileCreatedToast = "নতুন প্রোফাইল তৈরি হয়েছে: %s"
+    override val profileDeletedToast = "প্রোফাইল মুছে ফেলা হয়েছে"
+    override val enterPinForProfileTitle = "%s-এর পিন দিন"
+    override val profileRolePresets = listOf("ব্যক্তিগত", "পরিবার", "ব্যবসা", "শিক্ষার্থী")
     override val localOnlyNote = "১০০% অফলাইন। সব তথ্য কেবল এই ফোনেই জমা থাকে।"
     override val versionLine = "টাকা মোশন ১.০"
     override val backupSectionTitle = "এক্সপোর্ট ও ব্যাকআপ"

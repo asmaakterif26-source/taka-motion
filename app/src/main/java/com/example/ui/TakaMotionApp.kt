@@ -87,11 +87,15 @@ import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.ThemeMode
 import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
+import com.example.data.local.UserProfileEntity
 import com.example.localization.HelpTopic
 import com.example.localization.formatTaka
 import com.example.localization.stringsFor
+import com.example.ui.components.DeleteProfileConfirmDialog
 import com.example.ui.components.FloatingGoldenParticles
 import com.example.ui.components.GoldConfettiOverlay
+import com.example.ui.components.ProfileEditorDialog
+import com.example.ui.components.ProfileSwitcherBottomSheet
 import com.example.ui.components.TransactionEditorSheet
 import com.example.ui.motion.AnimatedAuroraBackground
 import com.example.ui.motion.CircularThemeRevealOverlay
@@ -144,7 +148,8 @@ private enum class PinFlowMode {
     CREATE_NEW,
     VERIFY_FOR_CHANGE,
     VERIFY_FOR_DISABLE,
-    VERIFY_FOR_RESET
+    VERIFY_FOR_RESET,
+    VERIFY_FOR_PROFILE_SWITCH
 }
 
 private data class NavTabItem(
@@ -198,6 +203,13 @@ fun TakaMotionApp(
     var activeHelpTopic by remember { mutableStateOf<HelpTopic?>(null) }
     var coachStep by remember { mutableIntStateOf(0) }
 
+    // Multi-profile UI state
+    var showProfileSwitcherSheet by remember { mutableStateOf(false) }
+    var showAddProfileDialog by remember { mutableStateOf(false) }
+    var editingProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
+    var deletingProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
+    var pendingSwitchProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
+
     // PIN flow state
     var pinFlowMode by remember { mutableStateOf(PinFlowMode.NONE) }
     var firstPinStep by remember { mutableStateOf<String?>(null) }
@@ -205,6 +217,29 @@ fun TakaMotionApp(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+
+    fun requestSwitchProfile(target: UserProfileEntity) {
+        if (target.id == prefs.activeProfileId && !uiState.isAppLocked) {
+            showProfileSwitcherSheet = false
+            return
+        }
+        showProfileSwitcherSheet = false
+        if (target.pinEnabled && target.pinHash.isNotEmpty()) {
+            pendingSwitchProfile = target
+            pinFlowError = null
+            firstPinStep = null
+            pinFlowMode = PinFlowMode.VERIFY_FOR_PROFILE_SWITCH
+        } else {
+            viewModel.switchProfile(target.id) { ok ->
+                if (ok) {
+                    TakaHaptics.success(haptic)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(strings.profileSwitchedToast.replace("%s", target.name))
+                    }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(prefs.pinEnabled) {
         onPinSecurityChanged(prefs.pinEnabled)
@@ -251,27 +286,21 @@ fun TakaMotionApp(
                 )
             }
 
-            uiState.isAppLocked -> {
-                PinLockScreen(
-                    title = strings.enterPinTitle,
-                    errorMessage = if (uiState.pinError != null) strings.wrongPinError else null,
-                    language = prefs.language,
-                    lockoutRemainingSeconds = uiState.pinLockoutRemainingSec,
-                    lockoutMessageTemplate = strings.pinLockedOutMessage,
-                    onPinComplete = { pin -> viewModel.unlockWithPin(pin) }
-                )
-            }
-
             pinFlowMode != PinFlowMode.NONE -> {
                 BackHandler {
                     pinFlowMode = PinFlowMode.NONE
                     firstPinStep = null
                     pinFlowError = null
+                    pendingSwitchProfile = null
                 }
                 val title = when (pinFlowMode) {
                     PinFlowMode.VERIFY_FOR_CHANGE,
                     PinFlowMode.VERIFY_FOR_DISABLE,
                     PinFlowMode.VERIFY_FOR_RESET -> strings.enterCurrentPinTitle
+                    PinFlowMode.VERIFY_FOR_PROFILE_SWITCH -> strings.enterPinForProfileTitle.replace(
+                        "%s",
+                        pendingSwitchProfile?.name ?: ""
+                    )
                     PinFlowMode.CREATE_NEW -> if (firstPinStep == null) strings.createPinTitle else strings.confirmPinTitle
                     PinFlowMode.NONE -> ""
                 }
@@ -285,9 +314,28 @@ fun TakaMotionApp(
                         pinFlowMode = PinFlowMode.NONE
                         firstPinStep = null
                         pinFlowError = null
+                        pendingSwitchProfile = null
                     },
                     onPinComplete = { pin ->
                         when (pinFlowMode) {
+                            PinFlowMode.VERIFY_FOR_PROFILE_SWITCH -> {
+                                val target = pendingSwitchProfile
+                                if (target != null && viewModel.verifyProfilePin(target, pin)) {
+                                    pinFlowMode = PinFlowMode.NONE
+                                    pinFlowError = null
+                                    pendingSwitchProfile = null
+                                    viewModel.switchProfile(target.id) { ok ->
+                                        if (ok) {
+                                            TakaHaptics.success(haptic)
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar(strings.profileSwitchedToast.replace("%s", target.name))
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    pinFlowError = strings.wrongPinError
+                                }
+                            }
                             PinFlowMode.VERIFY_FOR_DISABLE -> {
                                 if (viewModel.verifyCurrentPin(pin)) {
                                     viewModel.disablePin()
@@ -337,6 +385,21 @@ fun TakaMotionApp(
                 )
             }
 
+            uiState.isAppLocked -> {
+                PinLockScreen(
+                    title = strings.enterPinForProfileTitle.replace("%s", prefs.userName),
+                    errorMessage = if (uiState.pinError != null) strings.wrongPinError else null,
+                    language = prefs.language,
+                    lockoutRemainingSeconds = uiState.pinLockoutRemainingSec,
+                    lockoutMessageTemplate = strings.pinLockedOutMessage,
+                    secondaryActionLabel = if (uiState.profiles.size > 1) strings.switchProfileButton else null,
+                    onSecondaryAction = if (uiState.profiles.size > 1) {
+                        { showProfileSwitcherSheet = true }
+                    } else null,
+                    onPinComplete = { pin -> viewModel.unlockWithPin(pin) }
+                )
+            }
+
             !prefs.hasCompletedOnboarding && uiState.isInitialized -> {
                 OnboardingScreen(
                     strings = strings,
@@ -364,6 +427,7 @@ fun TakaMotionApp(
                 }
 
                 when {
+                    showProfileSwitcherSheet -> BackHandler { showProfileSwitcherSheet = false }
                     activeHelpTopic != null -> BackHandler { activeHelpTopic = null }
                     smartToolRoute != SmartToolRoute.NONE -> BackHandler { popSmartTool() }
                     currentTab != MainTab.HOME -> BackHandler { currentTab = MainTab.HOME }
@@ -696,7 +760,8 @@ fun TakaMotionApp(
                                                         },
                                                         onLoadSampleData = { viewModel.loadSampleDataOnce() },
                                                         onRemoveSampleData = { viewModel.clearAllData() },
-                                                        onRefresh = { viewModel.refreshDashboardData() }
+                                                        onRefresh = { viewModel.refreshDashboardData() },
+                                                        onOpenProfileSwitcher = { showProfileSwitcherSheet = true }
                                                     )
 
                                                     MainTab.TRANSACTIONS -> TransactionsScreen(
@@ -827,7 +892,11 @@ fun TakaMotionApp(
                                                         onOpenHelp = { activeHelpTopic = HelpTopic.PROFILE },
                                                         onShowToast = { msg ->
                                                             coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                                                        }
+                                                        },
+                                                        onOpenAddProfile = { showAddProfileDialog = true },
+                                                        onSelectProfile = { target -> requestSwitchProfile(target) },
+                                                        onEditProfile = { target -> editingProfile = target },
+                                                        onDeleteProfile = { target -> deletingProfile = target }
                                                     )
                                                 }
                                             }
@@ -1011,6 +1080,78 @@ fun TakaMotionApp(
                     )
                 }
             }
+        }
+
+        // Global Multi-Profile Sheets & Dialogs (accessible from Home, Profile, and Lock Screen)
+        if (showProfileSwitcherSheet) {
+            ProfileSwitcherBottomSheet(
+                profiles = uiState.profiles,
+                activeProfileId = prefs.activeProfileId,
+                strings = strings,
+                onDismiss = { showProfileSwitcherSheet = false },
+                onSelectProfile = { target -> requestSwitchProfile(target) },
+                onAddProfile = {
+                    showProfileSwitcherSheet = false
+                    showAddProfileDialog = true
+                },
+                onEditProfile = { target ->
+                    showProfileSwitcherSheet = false
+                    editingProfile = target
+                },
+                onDeleteProfile = { target ->
+                    showProfileSwitcherSheet = false
+                    deletingProfile = target
+                }
+            )
+        }
+
+        if (showAddProfileDialog || editingProfile != null) {
+            val targetEdit = editingProfile
+            ProfileEditorDialog(
+                existing = targetEdit,
+                strings = strings,
+                onDismiss = {
+                    showAddProfileDialog = false
+                    editingProfile = null
+                },
+                onConfirm = { name, roleTag, colorIndex, pin ->
+                    if (targetEdit == null) {
+                        viewModel.createProfile(
+                            name = name,
+                            roleTag = roleTag,
+                            avatarColorIndex = colorIndex,
+                            pin = pin
+                        ) {
+                            TakaHaptics.success(haptic)
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(strings.profileCreatedToast.replace("%s", name))
+                            }
+                        }
+                    } else {
+                        viewModel.updateProfileDetails(targetEdit.id, name, roleTag, colorIndex)
+                        TakaHaptics.success(haptic)
+                    }
+                    showAddProfileDialog = false
+                    editingProfile = null
+                }
+            )
+        }
+
+        deletingProfile?.let { target ->
+            DeleteProfileConfirmDialog(
+                profile = target,
+                strings = strings,
+                onDismiss = { deletingProfile = null },
+                onConfirmDelete = {
+                    deletingProfile = null
+                    viewModel.deleteProfile(target.id) { ok ->
+                        if (ok) {
+                            TakaHaptics.delete(haptic)
+                            coroutineScope.launch { snackbarHostState.showSnackbar(strings.profileDeletedToast) }
+                        }
+                    }
+                }
+            )
         }
     }
 }

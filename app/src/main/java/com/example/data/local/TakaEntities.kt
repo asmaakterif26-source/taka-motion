@@ -27,6 +27,17 @@ enum class RepeatFrequency {
     MONTHLY
 }
 
+@Entity(tableName = "user_profiles")
+data class UserProfileEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val roleTag: String = "",
+    val avatarColorIndex: Int = 0,
+    val pinEnabled: Boolean = false,
+    val pinHash: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
 @Entity(tableName = "transactions")
 data class TransactionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -39,7 +50,8 @@ data class TransactionEntity(
     val referenceCode: String = "",
     val denominationHint: Int? = null,
     val timestampMillis: Long = System.currentTimeMillis(),
-    val deletedAtMillis: Long? = null
+    val deletedAtMillis: Long? = null,
+    val profileId: Long = 1L
 )
 
 @Entity(tableName = "savings_goals")
@@ -50,7 +62,8 @@ data class SavingsGoalEntity(
     val savedAmount: Double,
     val iconKey: String = "emergency",
     val deadlineMillis: Long = System.currentTimeMillis() + 90L * 24 * 60 * 60 * 1000,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val profileId: Long = 1L
 )
 
 @Entity(tableName = "bill_reminders")
@@ -60,7 +73,8 @@ data class BillReminderEntity(
     val amount: Double,
     val dueDayOfMonth: Int,
     val lastPaidYearMonth: String = "",
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val profileId: Long = 1L
 )
 
 @Entity(tableName = "debt_records")
@@ -73,7 +87,8 @@ data class DebtRecordEntity(
     val dueDateMillis: Long = System.currentTimeMillis() + 14L * 86_400_000L,
     val note: String = "",
     val isSettled: Boolean = false,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val profileId: Long = 1L
 )
 
 @Entity(tableName = "subscriptions")
@@ -98,7 +113,8 @@ data class RecurringRuleEntity(
     val frequency: RepeatFrequency = RepeatFrequency.MONTHLY,
     val nextRunMillis: Long = System.currentTimeMillis() + 86_400_000L,
     val isPaused: Boolean = false,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val profileId: Long = 1L
 )
 
 @Entity(tableName = "chat_messages")

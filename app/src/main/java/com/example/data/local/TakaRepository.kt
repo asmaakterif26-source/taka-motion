@@ -3,8 +3,12 @@ package com.example.data.local
 import android.content.Context
 import com.example.utils.BackupPayload
 import com.example.utils.BackupSerializer
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -21,87 +25,238 @@ data class DataIntegrityReport(
     val isHealthy: Boolean
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class TakaRepository(
     private val dao: TakaDao,
     private val prefsRepo: UserPreferencesRepository
 ) {
-    val transactions: Flow<List<TransactionEntity>> = dao.observeTransactions()
-    val recycleBinTransactions: Flow<List<TransactionEntity>> = dao.observeRecycleBinTransactions()
-    val savingsGoals: Flow<List<SavingsGoalEntity>> = dao.observeSavingsGoals()
-    val billReminders: Flow<List<BillReminderEntity>> = dao.observeBillReminders()
-    val debts: Flow<List<DebtRecordEntity>> = dao.observeDebts()
-    val recurringRules: Flow<List<RecurringRuleEntity>> = dao.observeRecurringRules()
+    val profiles: Flow<List<UserProfileEntity>> = dao.observeProfiles()
     val preferences: Flow<UserPreferences> = prefsRepo.preferencesFlow
 
-    /** Never auto-seeds fake data; initializes preferences cleanly at ৳0. */
+    private val activeProfileIdFlow: Flow<Long> = prefsRepo.preferencesFlow
+        .map { it.activeProfileId }
+        .distinctUntilChanged()
+
+    val transactions: Flow<List<TransactionEntity>> = activeProfileIdFlow.flatMapLatest { pid ->
+        dao.observeTransactions(pid)
+    }
+    val recycleBinTransactions: Flow<List<TransactionEntity>> = activeProfileIdFlow.flatMapLatest { pid ->
+        dao.observeRecycleBinTransactions(pid)
+    }
+    val savingsGoals: Flow<List<SavingsGoalEntity>> = activeProfileIdFlow.flatMapLatest { pid ->
+        dao.observeSavingsGoals(pid)
+    }
+    val billReminders: Flow<List<BillReminderEntity>> = activeProfileIdFlow.flatMapLatest { pid ->
+        dao.observeBillReminders(pid)
+    }
+    val debts: Flow<List<DebtRecordEntity>> = activeProfileIdFlow.flatMapLatest { pid ->
+        dao.observeDebts(pid)
+    }
+    val recurringRules: Flow<List<RecurringRuleEntity>> = activeProfileIdFlow.flatMapLatest { pid ->
+        dao.observeRecurringRules(pid)
+    }
+
+    private suspend fun currentProfileId(): Long =
+        prefsRepo.preferencesFlow.first().activeProfileId.coerceAtLeast(1L)
+
+    /** Never auto-seeds fake data; ensures default profile exists cleanly at ৳0. */
     suspend fun ensureInitialized() {
         val prefs = prefsRepo.preferencesFlow.first()
         if (!prefs.hasSeededInitialData) {
             prefsRepo.markSeeded(isDemo = false)
         }
+        val existingProfiles = dao.getProfilesOnce()
+        if (existingProfiles.isEmpty()) {
+            val defaultProfile = UserProfileEntity(
+                id = 1L,
+                name = prefs.userName.ifBlank { "My Wallet" },
+                roleTag = "",
+                avatarColorIndex = 0,
+                pinEnabled = prefs.pinEnabled,
+                pinHash = prefs.pinHash
+            )
+            dao.insertProfile(defaultProfile)
+            prefsRepo.setActiveProfile(
+                profileId = 1L,
+                profileName = defaultProfile.name,
+                pinEnabled = defaultProfile.pinEnabled,
+                pinHash = defaultProfile.pinHash
+            )
+        } else {
+            val active = existingProfiles.firstOrNull { it.id == prefs.activeProfileId }
+            if (active == null) {
+                val fallback = existingProfiles.first()
+                prefsRepo.setActiveProfile(
+                    profileId = fallback.id,
+                    profileName = fallback.name,
+                    pinEnabled = fallback.pinEnabled,
+                    pinHash = fallback.pinHash
+                )
+            } else if (active.id == 1L && prefs.pinEnabled && !active.pinEnabled && prefs.pinHash.isNotEmpty()) {
+                // Preserve pre-upgrade PIN on Profile 1
+                dao.updateProfile(active.copy(name = prefs.userName.ifBlank { active.name }, pinEnabled = true, pinHash = prefs.pinHash))
+            }
+        }
         purgeExpiredRecycleBin()
     }
 
-    /** Optional clearly-labelled sample data loadable once by explicit user action. */
+    suspend fun createProfile(
+        name: String,
+        roleTag: String = "",
+        avatarColorIndex: Int = 0,
+        pin: String? = null,
+        switchImmediately: Boolean = true
+    ): Long {
+        ensureInitialized()
+        val cleanName = name.trim().ifEmpty { "Profile" }
+        val cleanRole = roleTag.trim()
+        val cleanPin = pin?.trim().orEmpty()
+        val hasPin = cleanPin.length == 4 && cleanPin.all { it.isDigit() }
+        val pinHash = if (hasPin) prefsRepo.hashPinForProfile(cleanPin) else ""
+        val newId = dao.insertProfile(
+            UserProfileEntity(
+                name = cleanName,
+                roleTag = cleanRole,
+                avatarColorIndex = avatarColorIndex.coerceIn(0, 5),
+                pinEnabled = hasPin,
+                pinHash = pinHash
+            )
+        )
+        if (switchImmediately) {
+            prefsRepo.setActiveProfile(
+                profileId = newId,
+                profileName = cleanName,
+                pinEnabled = hasPin,
+                pinHash = pinHash
+            )
+        }
+        return newId
+    }
+
+    suspend fun switchProfile(profileId: Long): Boolean {
+        val target = dao.getProfileById(profileId) ?: return false
+        prefsRepo.setActiveProfile(
+            profileId = target.id,
+            profileName = target.name,
+            pinEnabled = target.pinEnabled,
+            pinHash = target.pinHash
+        )
+        return true
+    }
+
+    suspend fun updateProfileDetails(
+        profileId: Long,
+        name: String,
+        roleTag: String,
+        avatarColorIndex: Int
+    ) {
+        val existing = dao.getProfileById(profileId) ?: return
+        val cleanName = name.trim().ifEmpty { existing.name }
+        val updated = existing.copy(
+            name = cleanName,
+            roleTag = roleTag.trim(),
+            avatarColorIndex = avatarColorIndex.coerceIn(0, 5)
+        )
+        dao.updateProfile(updated)
+        if (currentProfileId() == profileId) {
+            prefsRepo.updateUserName(cleanName)
+        }
+    }
+
+    suspend fun deleteProfile(profileId: Long): Boolean {
+        val all = dao.getProfilesOnce()
+        if (all.size <= 1) return false
+        if (all.none { it.id == profileId }) return false
+
+        dao.deleteAllTransactionsForProfile(profileId)
+        dao.deleteAllSavingsGoalsForProfile(profileId)
+        dao.deleteAllBillRemindersForProfile(profileId)
+        dao.deleteAllDebtsForProfile(profileId)
+        dao.deleteAllRecurringRulesForProfile(profileId)
+        dao.deleteProfileById(profileId)
+        prefsRepo.clearScopedProfileData(profileId)
+
+        if (currentProfileId() == profileId) {
+            val next = dao.getProfilesOnce().firstOrNull()
+            if (next != null) {
+                prefsRepo.setActiveProfile(
+                    profileId = next.id,
+                    profileName = next.name,
+                    pinEnabled = next.pinEnabled,
+                    pinHash = next.pinHash
+                )
+            }
+        }
+        return true
+    }
+
+    fun verifyProfilePin(profile: UserProfileEntity, enteredPin: String): Boolean {
+        if (!profile.pinEnabled || profile.pinHash.isEmpty()) return true
+        return prefsRepo.verifyPin(enteredPin, profile.pinHash)
+    }
+
+    /** Optional clearly-labelled sample data loadable once by explicit user action (for active profile only). */
     suspend fun loadSampleDataOnce() {
-        dao.deleteAllTransactions()
-        dao.deleteAllSavingsGoals()
-        dao.deleteAllBillReminders()
-        dao.deleteAllDebts()
-        dao.deleteAllSubscriptions()
-        dao.deleteAllRecurringRules()
-        dao.clearChatMessages()
-        seedSampleDataInternal()
+        val pid = currentProfileId()
+        dao.deleteAllTransactionsForProfile(pid)
+        dao.deleteAllSavingsGoalsForProfile(pid)
+        dao.deleteAllBillRemindersForProfile(pid)
+        dao.deleteAllDebtsForProfile(pid)
+        dao.deleteAllRecurringRulesForProfile(pid)
+        seedSampleDataInternal(pid)
         prefsRepo.setDemoLoaded(true)
     }
 
     suspend fun clearAllData() {
-        dao.deleteAllTransactions()
-        dao.deleteAllSavingsGoals()
-        dao.deleteAllBillReminders()
-        dao.deleteAllDebts()
-        dao.deleteAllSubscriptions()
-        dao.deleteAllRecurringRules()
-        dao.clearChatMessages()
+        val pid = currentProfileId()
+        dao.deleteAllTransactionsForProfile(pid)
+        dao.deleteAllSavingsGoalsForProfile(pid)
+        dao.deleteAllBillRemindersForProfile(pid)
+        dao.deleteAllDebtsForProfile(pid)
+        dao.deleteAllRecurringRulesForProfile(pid)
+        if (pid == 1L) {
+            dao.deleteAllSubscriptions()
+            dao.clearChatMessages()
+        }
         prefsRepo.setDemoLoaded(false)
     }
 
     suspend fun restoreFromBackup(payload: BackupPayload) {
-        dao.deleteAllTransactions()
-        dao.deleteAllSavingsGoals()
-        dao.deleteAllBillReminders()
-        dao.deleteAllDebts()
-        dao.deleteAllSubscriptions()
-        dao.deleteAllRecurringRules()
-        dao.clearChatMessages()
-        if (payload.transactions.isNotEmpty()) dao.insertTransactions(payload.transactions)
-        if (payload.goals.isNotEmpty()) dao.insertSavingsGoals(payload.goals)
-        if (payload.bills.isNotEmpty()) dao.insertBillReminders(payload.bills)
-        if (payload.debts.isNotEmpty()) dao.insertDebts(payload.debts)
-        if (payload.recurringRules.isNotEmpty()) dao.insertRecurringRules(payload.recurringRules)
+        val pid = currentProfileId()
+        dao.deleteAllTransactionsForProfile(pid)
+        dao.deleteAllSavingsGoalsForProfile(pid)
+        dao.deleteAllBillRemindersForProfile(pid)
+        dao.deleteAllDebtsForProfile(pid)
+        dao.deleteAllRecurringRulesForProfile(pid)
+        if (payload.transactions.isNotEmpty()) dao.insertTransactions(payload.transactions.map { it.copy(profileId = pid) })
+        if (payload.goals.isNotEmpty()) dao.insertSavingsGoals(payload.goals.map { it.copy(profileId = pid) })
+        if (payload.bills.isNotEmpty()) dao.insertBillReminders(payload.bills.map { it.copy(profileId = pid) })
+        if (payload.debts.isNotEmpty()) dao.insertDebts(payload.debts.map { it.copy(profileId = pid) })
+        if (payload.recurringRules.isNotEmpty()) dao.insertRecurringRules(payload.recurringRules.map { it.copy(profileId = pid) })
         if (payload.categoryBudgets.isNotEmpty()) prefsRepo.replaceCategoryBudgets(payload.categoryBudgets)
         if (payload.favouriteTools.isNotEmpty()) prefsRepo.setFavouriteTools(payload.favouriteTools)
-        payload.userName?.let { prefsRepo.updateUserName(it) }
+        payload.userName?.let { updateUserName(it) }
         payload.language?.let { prefsRepo.setLanguage(it) }
         payload.themeMode?.let { prefsRepo.setThemeMode(it) }
         payload.effectsLevel?.let { prefsRepo.setEffectsLevel(it) }
         prefsRepo.setDemoLoaded(false)
     }
 
-    /** Automatic daily encrypted/private app-storage backup, retaining latest 7 files. */
+    /** Automatic daily encrypted/private app-storage backup, retaining latest 7 files per active profile. */
     suspend fun performDailyAutoBackupIfNeeded(context: Context, nowMillis: Long = System.currentTimeMillis()): Boolean {
         val prefs = prefsRepo.preferencesFlow.first()
+        val pid = prefs.activeProfileId.coerceAtLeast(1L)
         if (nowMillis - prefs.lastAutoBackupMillis < 24L * 3_600_000L) return false
-        val txs = dao.getAllTransactionsRawOnce()
-        val goals = dao.getSavingsGoalsOnce()
-        val bills = dao.getBillRemindersOnce()
-        val debts = dao.getDebtsOnce()
-        val rules = dao.getRecurringRulesOnce()
+        val txs = dao.getAllTransactionsRawOnce(pid)
+        val goals = dao.getSavingsGoalsOnce(pid)
+        val bills = dao.getBillRemindersOnce(pid)
+        val debts = dao.getDebtsOnce(pid)
+        val rules = dao.getRecurringRulesOnce(pid)
         if (txs.isEmpty() && goals.isEmpty() && bills.isEmpty() && debts.isEmpty() && rules.isEmpty()) {
             return false
         }
         return runCatching {
-            val dir = File(context.filesDir, "auto_backups").apply { mkdirs() }
+            val dir = File(context.filesDir, "auto_backups/profile_$pid").apply { mkdirs() }
             val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
             val file = File(dir, "taka_motion_auto_$stamp.json")
             val json = BackupSerializer.toJson(txs, goals, bills, debts, rules, prefs)
@@ -116,18 +271,26 @@ class TakaRepository(
     }
 
     suspend fun restoreLatestAutoBackup(context: Context): Boolean {
-        val dir = File(context.filesDir, "auto_backups")
-        val latest = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
-            ?.maxByOrNull { it.lastModified() } ?: return false
+        val pid = currentProfileId()
+        val profileDir = File(context.filesDir, "auto_backups/profile_$pid")
+        val legacyDir = File(context.filesDir, "auto_backups")
+        val latest = profileDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.maxByOrNull { it.lastModified() }
+            ?: (if (pid == 1L) {
+                legacyDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                    ?.maxByOrNull { it.lastModified() }
+            } else null)
+            ?: return false
         val raw = runCatching { latest.readText() }.getOrNull() ?: return false
         val payload = BackupSerializer.fromJson(raw) ?: return false
         restoreFromBackup(payload)
         return true
     }
 
-    /** Verifies math & data integrity across all tables and repairs malformed entries. */
+    /** Verifies math & data integrity across active profile tables and repairs malformed entries. */
     suspend fun checkAndRepairData(): DataIntegrityReport {
-        val all = dao.getAllTransactionsRawOnce()
+        val pid = currentProfileId()
+        val all = dao.getAllTransactionsRawOnce(pid)
         var repaired = 0
         for (tx in all) {
             if (!tx.amount.isFinite() || tx.amount <= 0.0 || tx.title.isBlank()) {
@@ -136,8 +299,8 @@ class TakaRepository(
             }
         }
         val purged = purgeExpiredRecycleBin()
-        val active = dao.getActiveTransactionsOnce()
-        val bin = dao.getAllTransactionsRawOnce().count { it.deletedAtMillis != null }
+        val active = dao.getActiveTransactionsOnce(pid)
+        val bin = dao.getAllTransactionsRawOnce(pid).count { it.deletedAtMillis != null }
         val balance = active.sumOf { tx ->
             when (tx.type) {
                 TransactionType.ADD_MONEY, TransactionType.INCOME, TransactionType.TRANSFER_IN -> tx.amount
@@ -154,9 +317,10 @@ class TakaRepository(
         )
     }
 
-    /** Executes due recurring transaction rules up to [nowMillis] and returns newly posted transactions. */
+    /** Executes due recurring transaction rules for the active profile up to [nowMillis]. */
     suspend fun processDueRecurringRules(nowMillis: Long = System.currentTimeMillis()): List<TransactionEntity> {
-        val activeRules = dao.getActiveRecurringRules()
+        val pid = currentProfileId()
+        val activeRules = dao.getActiveRecurringRules(pid)
         val autoAdded = mutableListOf<TransactionEntity>()
         for (rule in activeRules) {
             var nextRun = rule.nextRunMillis
@@ -170,7 +334,8 @@ class TakaRepository(
                     note = "Auto recurring (${rule.frequency.name.lowercase()})",
                     referenceCode = "TM-REC${Random.nextInt(1000, 9999)}",
                     denominationHint = nearestDenomination(rule.amount),
-                    timestampMillis = nextRun
+                    timestampMillis = nextRun,
+                    profileId = pid
                 )
                 val insertedId = dao.insertTransaction(tx)
                 autoAdded += tx.copy(id = insertedId)
@@ -204,6 +369,7 @@ class TakaRepository(
         denominationHint: Int? = null,
         timestampMillis: Long = System.currentTimeMillis()
     ): Long {
+        val pid = currentProfileId()
         val prefix = if (type == TransactionType.ADD_MONEY) "TM-ADD" else "TM-"
         val ref = "$prefix${Random.nextInt(100000, 999999)}"
         return dao.insertTransaction(
@@ -216,14 +382,14 @@ class TakaRepository(
                 counterparty = counterparty.trim(),
                 referenceCode = ref,
                 denominationHint = denominationHint ?: nearestDenomination(amount),
-                timestampMillis = timestampMillis
+                timestampMillis = timestampMillis,
+                profileId = pid
             )
         )
     }
 
     suspend fun updateTransaction(transaction: TransactionEntity) = dao.updateTransaction(transaction)
 
-    /** Soft-delete to Recycle Bin (recoverable for 30 days). */
     suspend fun deleteTransaction(id: Long, nowMillis: Long = System.currentTimeMillis()) {
         dao.softDeleteTransaction(id, nowMillis)
         purgeExpiredRecycleBin(nowMillis)
@@ -233,17 +399,19 @@ class TakaRepository(
 
     suspend fun permanentlyDeleteTransaction(id: Long) = dao.deleteTransactionById(id)
 
-    suspend fun emptyRecycleBin() = dao.emptyRecycleBin()
+    suspend fun emptyRecycleBin() = dao.emptyRecycleBin(currentProfileId())
 
     suspend fun purgeExpiredRecycleBin(nowMillis: Long = System.currentTimeMillis()): Int {
         val cutoff = nowMillis - 30L * 86_400_000L
-        return dao.purgeExpiredRecycleBin(cutoff)
+        return dao.purgeExpiredRecycleBin(cutoff, currentProfileId())
     }
 
-    suspend fun addSavingsGoal(name: String, targetAmount: Double, initialSaved: Double, iconKey: String): Long =
-        dao.insertSavingsGoal(
-            SavingsGoalEntity(name = name, targetAmount = targetAmount, savedAmount = initialSaved, iconKey = iconKey)
+    suspend fun addSavingsGoal(name: String, targetAmount: Double, initialSaved: Double, iconKey: String): Long {
+        val pid = currentProfileId()
+        return dao.insertSavingsGoal(
+            SavingsGoalEntity(name = name, targetAmount = targetAmount, savedAmount = initialSaved, iconKey = iconKey, profileId = pid)
         )
+    }
 
     /** Returns true if this deposit caused the goal to reach 100% for the first time. */
     suspend fun depositToSavingsGoal(goal: SavingsGoalEntity, amount: Double): Boolean {
@@ -282,10 +450,12 @@ class TakaRepository(
 
     suspend fun deleteSavingsGoal(id: Long) = dao.deleteSavingsGoalById(id)
 
-    suspend fun addBillReminder(name: String, amount: Double, dueDay: Int): Long =
-        dao.insertBillReminder(
-            BillReminderEntity(name = name, amount = amount, dueDayOfMonth = dueDay.coerceIn(1, 31))
+    suspend fun addBillReminder(name: String, amount: Double, dueDay: Int): Long {
+        val pid = currentProfileId()
+        return dao.insertBillReminder(
+            BillReminderEntity(name = name, amount = amount, dueDayOfMonth = dueDay.coerceIn(1, 31), profileId = pid)
         )
+    }
 
     suspend fun markBillPaid(bill: BillReminderEntity): Long {
         val ym = currentYearMonth()
@@ -304,16 +474,19 @@ class TakaRepository(
     suspend fun deleteBillReminder(id: Long) = dao.deleteBillReminderById(id)
 
     // Debts (Dena-Paona)
-    suspend fun addDebt(person: String, dir: DebtDirection, amount: Double, dueMillis: Long, note: String): Long =
-        dao.insertDebt(
+    suspend fun addDebt(person: String, dir: DebtDirection, amount: Double, dueMillis: Long, note: String): Long {
+        val pid = currentProfileId()
+        return dao.insertDebt(
             DebtRecordEntity(
                 personName = person,
                 direction = dir,
                 totalAmount = amount,
                 dueDateMillis = dueMillis,
-                note = note
+                note = note,
+                profileId = pid
             )
         )
+    }
 
     suspend fun addDebtPayment(debt: DebtRecordEntity, payment: Double) {
         val nextPaid = (debt.paidAmount + payment).coerceAtMost(debt.totalAmount)
@@ -335,22 +508,26 @@ class TakaRepository(
         category: String,
         frequency: RepeatFrequency,
         nextRunMillis: Long
-    ): Long = dao.insertRecurringRule(
-        RecurringRuleEntity(
-            title = title,
-            amount = amount,
-            type = type,
-            category = category,
-            frequency = frequency,
-            nextRunMillis = nextRunMillis
+    ): Long {
+        val pid = currentProfileId()
+        return dao.insertRecurringRule(
+            RecurringRuleEntity(
+                title = title,
+                amount = amount,
+                type = type,
+                category = category,
+                frequency = frequency,
+                nextRunMillis = nextRunMillis,
+                profileId = pid
+            )
         )
-    )
+    }
 
     suspend fun updateRecurringRule(rule: RecurringRuleEntity) = dao.updateRecurringRule(rule)
 
     suspend fun deleteRecurringRule(id: Long) = dao.deleteRecurringRuleById(id)
 
-    // Preferences Pass-throughs
+    // Preferences Pass-throughs (syncing name & PIN with active profile)
     suspend fun setCategoryBudget(category: String, limit: Double) = prefsRepo.setCategoryBudget(category, limit)
     suspend fun pushCalcHistory(expression: String, result: String) = prefsRepo.pushCalcHistory(CalcHistoryEntry(expression, result))
     suspend fun clearCalcHistory() = prefsRepo.clearCalcHistory()
@@ -364,14 +541,41 @@ class TakaRepository(
     suspend fun setCoachMarksCompleted(completed: Boolean) = prefsRepo.setCoachMarksCompleted(completed)
     suspend fun setThemeMode(mode: ThemeMode) = prefsRepo.setThemeMode(mode)
     suspend fun setLanguage(language: AppLanguage) = prefsRepo.setLanguage(language)
-    suspend fun setPin(pin: String) = prefsRepo.setPin(pin)
-    suspend fun disablePin() = prefsRepo.disablePin()
+
+    suspend fun setPin(pin: String) {
+        prefsRepo.setPin(pin)
+        val pid = currentProfileId()
+        val active = dao.getProfileById(pid)
+        if (active != null) {
+            dao.updateProfile(active.copy(pinEnabled = true, pinHash = prefsRepo.hashPinForProfile(pin)))
+        }
+    }
+
+    suspend fun disablePin() {
+        prefsRepo.disablePin()
+        val pid = currentProfileId()
+        val active = dao.getProfileById(pid)
+        if (active != null) {
+            dao.updateProfile(active.copy(pinEnabled = false, pinHash = ""))
+        }
+    }
+
     suspend fun recordFailedPinAttempt(): Long = prefsRepo.recordFailedPinAttempt()
     suspend fun resetPinAttempts() = prefsRepo.resetPinAttempts()
-    suspend fun updateUserName(name: String) = prefsRepo.updateUserName(name)
+
+    suspend fun updateUserName(name: String) {
+        val clean = name.trim().ifEmpty { "My Wallet" }
+        prefsRepo.updateUserName(clean)
+        val pid = currentProfileId()
+        val active = dao.getProfileById(pid)
+        if (active != null && active.name != clean) {
+            dao.updateProfile(active.copy(name = clean))
+        }
+    }
+
     fun verifyPin(pin: String, storedHash: String): Boolean = prefsRepo.verifyPin(pin, storedHash)
 
-    private suspend fun seedSampleDataInternal() {
+    private suspend fun seedSampleDataInternal(profileId: Long) {
         val now = Calendar.getInstance()
         val todayMillis = System.currentTimeMillis()
         val day = 86_400_000L
@@ -457,7 +661,7 @@ class TakaRepository(
             denominationHint = 500,
             timestampMillis = todayMillis - 1_800_000L
         )
-        dao.insertTransactions(seedTxs)
+        dao.insertTransactions(seedTxs.map { it.copy(profileId = profileId) })
 
         dao.insertSavingsGoals(
             listOf(
@@ -466,7 +670,8 @@ class TakaRepository(
                     targetAmount = 50000.0,
                     savedAmount = 12000.0,
                     iconKey = "emergency",
-                    createdAtMillis = todayMillis - 15 * day
+                    createdAtMillis = todayMillis - 15 * day,
+                    profileId = profileId
                 )
             )
         )
@@ -476,7 +681,8 @@ class TakaRepository(
                     name = "Home Wi-Fi (Sample)",
                     amount = 1200.0,
                     dueDayOfMonth = ((now.get(Calendar.DAY_OF_MONTH) + 2).coerceAtMost(28)),
-                    lastPaidYearMonth = ""
+                    lastPaidYearMonth = "",
+                    profileId = profileId
                 )
             )
         )
@@ -488,7 +694,8 @@ class TakaRepository(
                     totalAmount = 2500.0,
                     paidAmount = 500.0,
                     dueDateMillis = todayMillis + 5 * day,
-                    note = "Sample entry"
+                    note = "Sample entry",
+                    profileId = profileId
                 )
             )
         )
@@ -500,7 +707,8 @@ class TakaRepository(
                     type = TransactionType.INCOME,
                     category = "Salary",
                     frequency = RepeatFrequency.MONTHLY,
-                    nextRunMillis = todayMillis + 25 * day
+                    nextRunMillis = todayMillis + 25 * day,
+                    profileId = profileId
                 )
             )
         )

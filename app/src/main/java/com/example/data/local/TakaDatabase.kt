@@ -41,6 +41,7 @@ class TakaTypeConverters {
 
 @Database(
     entities = [
+        UserProfileEntity::class,
         TransactionEntity::class,
         SavingsGoalEntity::class,
         BillReminderEntity::class,
@@ -49,7 +50,7 @@ class TakaTypeConverters {
         RecurringRuleEntity::class,
         ChatMessageEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(TakaTypeConverters::class)
@@ -147,6 +148,35 @@ abstract class TakaDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `user_profiles` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `roleTag` TEXT NOT NULL,
+                        `avatarColorIndex` INTEGER NOT NULL,
+                        `pinEnabled` INTEGER NOT NULL,
+                        `pinHash` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `user_profiles` (`id`, `name`, `roleTag`, `avatarColorIndex`, `pinEnabled`, `pinHash`, `createdAtMillis`)
+                    VALUES (1, 'My Wallet', '', 0, 0, '', ${System.currentTimeMillis()})
+                    """.trimIndent()
+                )
+                db.execSQL("ALTER TABLE transactions ADD COLUMN profileId INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE savings_goals ADD COLUMN profileId INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE bill_reminders ADD COLUMN profileId INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE debt_records ADD COLUMN profileId INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE recurring_rules ADD COLUMN profileId INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun getInstance(context: Context): TakaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -154,7 +184,7 @@ abstract class TakaDatabase : RoomDatabase() {
                     TakaDatabase::class.java,
                     "taka_motion_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

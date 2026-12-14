@@ -20,6 +20,7 @@ import com.example.data.local.TransactionEntity
 import com.example.data.local.TransactionType
 import com.example.data.local.UserPreferences
 import com.example.data.local.UserPreferencesRepository
+import com.example.data.local.UserProfileEntity
 import com.example.localization.toBengaliDigits
 import com.example.utils.BackupSerializer
 import kotlinx.coroutines.Job
@@ -38,6 +39,8 @@ import java.util.Locale
 data class TakaUiState(
     val isInitialized: Boolean = false,
     val preferences: UserPreferences = UserPreferences(),
+    val profiles: List<UserProfileEntity> = emptyList(),
+    val activeProfile: UserProfileEntity? = null,
     val transactions: List<TransactionEntity> = emptyList(),
     val recycleBinTransactions: List<TransactionEntity> = emptyList(),
     val savingsGoals: List<SavingsGoalEntity> = emptyList(),
@@ -130,6 +133,7 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private data class CoreDataBundle(
+        val profiles: List<UserProfileEntity>,
         val txs: List<TransactionEntity>,
         val binTxs: List<TransactionEntity>,
         val goals: List<SavingsGoalEntity>,
@@ -157,6 +161,7 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     private val coreDataFlow = combine(
+        repository.profiles,
         repository.transactions,
         repository.recycleBinTransactions,
         repository.savingsGoals,
@@ -167,13 +172,14 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         CoreDataBundle(
-            txs = arr[0] as List<TransactionEntity>,
-            binTxs = arr[1] as List<TransactionEntity>,
-            goals = arr[2] as List<SavingsGoalEntity>,
-            bills = arr[3] as List<BillReminderEntity>,
-            debts = arr[4] as List<DebtRecordEntity>,
-            rules = arr[5] as List<RecurringRuleEntity>,
-            prefs = arr[6] as UserPreferences
+            profiles = arr[0] as List<UserProfileEntity>,
+            txs = arr[1] as List<TransactionEntity>,
+            binTxs = arr[2] as List<TransactionEntity>,
+            goals = arr[3] as List<SavingsGoalEntity>,
+            bills = arr[4] as List<BillReminderEntity>,
+            debts = arr[5] as List<DebtRecordEntity>,
+            rules = arr[6] as List<RecurringRuleEntity>,
+            prefs = arr[7] as UserPreferences
         )
     }
 
@@ -291,9 +297,13 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
         val effectiveLockoutUntil = maxOf(ui.pinLockoutUntil, prefs.pinLockoutUntilMillis)
         val lockoutSec = ((effectiveLockoutUntil - nowMillis) / 1000L).toInt().coerceAtLeast(0)
 
+        val activeProfile = core.profiles.firstOrNull { it.id == prefs.activeProfileId } ?: core.profiles.firstOrNull()
+
         TakaUiState(
             isInitialized = ui.initialized,
             preferences = prefs,
+            profiles = core.profiles,
+            activeProfile = activeProfile,
             transactions = txs,
             recycleBinTransactions = core.binTxs,
             savingsGoals = goals,
@@ -667,6 +677,72 @@ class TakaViewModel(application: Application) : AndroidViewModel(application) {
     fun updateUserName(name: String) { viewModelScope.launch { repository.updateUserName(name) } }
     fun clearAllData() { viewModelScope.launch { repository.clearAllData() } }
     fun loadSampleDataOnce() { viewModelScope.launch { repository.loadSampleDataOnce() } }
+
+    // Multi-Profile Actions
+    fun createProfile(
+        name: String,
+        roleTag: String = "",
+        avatarColorIndex: Int = 0,
+        pin: String? = null,
+        onCreated: (Long) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val id = repository.createProfile(
+                name = name,
+                roleTag = roleTag,
+                avatarColorIndex = avatarColorIndex,
+                pin = pin,
+                switchImmediately = true
+            )
+            undoTimerJob?.cancel()
+            undoSnapshotFlow.value = null
+            autoAddedRecurringFlow.value = emptyList()
+            isAppLockedFlow.value = false
+            pinErrorFlow.value = null
+            pinLockoutUntilFlow.value = 0L
+            onCreated(id)
+        }
+    }
+
+    fun switchProfile(profileId: Long, onSwitched: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = repository.switchProfile(profileId)
+            if (ok) {
+                undoTimerJob?.cancel()
+                undoSnapshotFlow.value = null
+                calendarMonthOffsetFlow.value = 0
+                statsRangeOffsetFlow.value = 0
+                isAppLockedFlow.value = false
+                pinErrorFlow.value = null
+                pinLockoutUntilFlow.value = 0L
+                val auto = repository.processDueRecurringRules()
+                autoAddedRecurringFlow.value = auto
+            }
+            onSwitched(ok)
+        }
+    }
+
+    fun updateProfileDetails(profileId: Long, name: String, roleTag: String, avatarColorIndex: Int) {
+        viewModelScope.launch {
+            repository.updateProfileDetails(profileId, name, roleTag, avatarColorIndex)
+        }
+    }
+
+    fun deleteProfile(profileId: Long, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = repository.deleteProfile(profileId)
+            if (ok) {
+                undoTimerJob?.cancel()
+                undoSnapshotFlow.value = null
+                isAppLockedFlow.value = false
+                pinErrorFlow.value = null
+            }
+            onResult(ok)
+        }
+    }
+
+    fun verifyProfilePin(profile: UserProfileEntity, enteredPin: String): Boolean =
+        repository.verifyProfilePin(profile, enteredPin)
 
     private data class ComputedStatsSummary(
         val title: String,

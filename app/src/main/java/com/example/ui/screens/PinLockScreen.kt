@@ -62,6 +62,8 @@ fun PinLockScreen(
     cancelLabel: String = "Cancel",
     showCancel: Boolean = false,
     onCancel: () -> Unit = {},
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
     onPinComplete: (String) -> Unit
 ) {
     val palette = LocalTakaPalette.current
@@ -218,6 +220,15 @@ fun PinLockScreen(
                     Spacer(Modifier.height(4.dp))
                     TextButton(onClick = onCancel) {
                         Text(cancelLabel, color = palette.goldPrimary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (!secondaryActionLabel.isNullOrBlank() && onSecondaryAction != null) {
+                    Spacer(Modifier.height(2.dp))
+                    TextButton(
+                        onClick = onSecondaryAction,
+                        modifier = Modifier.testTag("pin_switch_profile_btn")
+                    ) {
+                        Text(secondaryActionLabel, color = palette.goldPrimary, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

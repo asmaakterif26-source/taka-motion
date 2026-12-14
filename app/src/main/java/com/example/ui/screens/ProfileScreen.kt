@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.RestorePage
@@ -62,9 +63,12 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.AppLanguage
 import com.example.data.local.EffectsLevel
 import com.example.data.local.ThemeMode
+import com.example.data.local.UserProfileEntity
 import com.example.localization.AppStrings
 import com.example.ui.TakaUiState
 import com.example.ui.components.GlassCard
+import com.example.ui.components.ProfileAvatarBadge
+import com.example.ui.components.ProfileListRowItem
 import com.example.ui.components.ScreenHelpHeaderButton
 import com.example.ui.theme.LocalTakaPalette
 import com.example.ui.theme.OutfitFontFamily
@@ -93,13 +97,17 @@ fun ProfileScreen(
     onSetEffectsLevel: (EffectsLevel) -> Unit,
     onSetSoundEffects: (Boolean) -> Unit,
     onOpenHelp: () -> Unit,
-    onShowToast: (String) -> Unit
+    onShowToast: (String) -> Unit,
+    onOpenAddProfile: () -> Unit = {},
+    onSelectProfile: (UserProfileEntity) -> Unit = {},
+    onEditProfile: (UserProfileEntity) -> Unit = {},
+    onDeleteProfile: (UserProfileEntity) -> Unit = {}
 ) {
     val palette = LocalTakaPalette.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val prefs = uiState.preferences
-    val lang = prefs.language
+    val activeColorIndex = uiState.activeProfile?.avatarColorIndex ?: 0
 
     var nameInput by remember(prefs.userName) { mutableStateOf(prefs.userName) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -184,7 +192,7 @@ fun ProfileScreen(
             }
         }
 
-        // Gold Avatar Initial + Editable Name
+        // Active Profile Avatar + Editable Name
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -193,21 +201,12 @@ fun ProfileScreen(
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(62.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Brush.linearGradient(listOf(palette.goldButtonStart, palette.goldButtonEnd))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = avatarInitial,
-                            color = palette.onGold,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = OutfitFontFamily
-                        )
-                    }
+                    ProfileAvatarBadge(
+                        name = nameInput.ifBlank { "?" },
+                        colorIndex = activeColorIndex,
+                        size = 62.dp,
+                        cornerRadius = 20.dp
+                    )
                     Spacer(Modifier.width(14.dp))
                     OutlinedTextField(
                         value = nameInput,
@@ -225,6 +224,83 @@ fun ProfileScreen(
                             .weight(1f)
                             .testTag("profile_name_input")
                     )
+                }
+            }
+        }
+
+        // Multi-Profile / Users Management Card
+        item {
+            val profilesToShow = uiState.profiles.ifEmpty {
+                listOf(
+                    UserProfileEntity(
+                        id = prefs.activeProfileId,
+                        name = prefs.userName,
+                        avatarColorIndex = activeColorIndex,
+                        pinEnabled = prefs.pinEnabled,
+                        pinHash = prefs.pinHash
+                    )
+                )
+            }
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = strings.profilesSectionTitle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = OutfitFontFamily
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = strings.profilesSectionDesc,
+                                color = palette.textMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    profilesToShow.forEach { profile ->
+                        ProfileListRowItem(
+                            profile = profile,
+                            isActive = profile.id == prefs.activeProfileId,
+                            canDelete = profilesToShow.size > 1,
+                            strings = strings,
+                            onSelect = { onSelectProfile(profile) },
+                            onEdit = { onEditProfile(profile) },
+                            onDelete = { onDeleteProfile(profile) }
+                        )
+                    }
+
+                    Button(
+                        onClick = onOpenAddProfile,
+                        shape = RoundedCornerShape(15.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.goldPrimary,
+                            contentColor = palette.onGold
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("profile_add_new_btn")
+                    ) {
+                        Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.addProfileButton,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            fontFamily = OutfitFontFamily
+                        )
+                    }
                 }
             }
         }

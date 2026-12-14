@@ -58,7 +58,7 @@ object GuideContent {
             "পরিসংখ্যান ও গ্রাফ" to "সপ্তাহ, মাস ও বছরের লাভ-ক্ষতির বার গ্রাফ ও মোট ধারা।",
             "সঞ্চয় লক্ষ্য" to "লক্ষ্য তৈরি, টাকা জমা ও প্রয়োজনে ওয়ালেটে ফেরত (Withdraw) নিন।",
             "১১টি স্মার্ট টুল" to "ক্যালকুলেটর, বাজেট, বিল, ইএমআই, ছাড়/ভ্যাট/লাভ ও অটো লেনদেন।",
-            "প্রোফাইল ও নিরাপত্তা" to "পিন লক, JSON/CSV ব্যাকআপ ও রিসেট।"
+            "প্রোফাইল ও একাধিক ব্যবহারকারী" to "ভিন্ন ভিন্ন ব্যক্তির জন্য আলাদা প্রোফাইল, নিজস্ব পিন লক ও JSON/CSV ব্যাকআপ।"
         )
     } else {
         listOf(
@@ -67,7 +67,7 @@ object GuideContent {
             "Statistics & Profit Graph" to "Week, Month & Year Profit/Loss bars, cumulative gold line, and donut chart.",
             "Savings Goals" to "Save toward targets and Withdraw back to your wallet anytime.",
             "10 Tools + Guide" to "Calculator, Budget, Bills, Loan EMI, Discount/VAT/Profit, Recurring & more.",
-            "Profile & Safety" to "4-digit PIN lock, JSON/CSV backups, and safe data reset."
+            "Multi-Profile & Safety" to "Separate profiles for different users, per-profile 4-digit PIN lock & JSON/CSV backups."
         )
     }
 
@@ -359,11 +359,11 @@ object GuideContent {
             )
             HelpTopic.PROFILE -> GuideToolEntry(
                 topic = topic,
-                title = if (bn) "প্রোফাইল ও নিরাপত্তা" else "Profile & Safety",
-                whatItDoes = if (bn) "ভাষা, থিম, ইফেক্ট, পিন লক, ব্যাকআপ ও ডেটা রিসেট নিয়ন্ত্রণ করে।" else "Manage language, theme, Visual Effects, PIN lock, JSON/CSV backups & data reset.",
-                whenToUse = if (bn) "ভাষা/থিম বদলাতে, পিন লক চালু করতে বা ব্যাকআপ নিতে।" else "Switching language/theme, enabling PIN lock, exporting JSON/CSV backups, or tuning visual effects.",
-                howToUseSteps = if (bn) listOf("ইংরেজি বা বাংলা এবং অটো/ডার্ক/লাইট থিম বেছে নিন।", "নিরাপত্তার জন্য ৪-সংখ্যার পিন লক চালু করুন।", "সব ডেটা রিসেট করতে চাইলে বক্সে RESET টাইপ করুন।") else listOf("Switch English or বাংলা and Auto, Dark, or Light theme.", "Enable a 4-digit PIN lock and export JSON/CSV backups anytime.", "Choose Full, Balanced, or Off visual effects anytime."),
-                exampleText = if (bn) "প্রতিদিন স্বয়ংক্রিয়ভাবে ৭ দিনের স্থানীয় ব্যাকআপ সংরক্ষিত থাকে।" else "Automatic daily local safety backups keep your last 7 snapshots."
+                title = if (bn) "একাধিক প্রোফাইল ও নিরাপত্তা" else "Multi-Profile & Safety",
+                whatItDoes = if (bn) "একই অ্যাপে একাধিক ব্যক্তির আলাদা প্রোফাইল, ভাষা, থিম, নিজস্ব পিন লক ও ব্যাকআপ নিয়ন্ত্রণ করে।" else "Create separate profiles for different people, manage per-profile PIN locks, language, theme & backups.",
+                whenToUse = if (bn) "নতুন ব্যবহারকারীর প্রোফাইল খুলতে, প্রোফাইল বদলাতে বা সেটিংস সাজাতে।" else "Adding another person's profile, switching accounts, setting a PIN lock, or exporting backups.",
+                howToUseSteps = if (bn) listOf("'নতুন প্রোফাইল' চেপে অন্য ব্যক্তির নাম, রঙ ও ঐচ্ছিক পিন দিয়ে আলাদা হিসাব খুলুন।", "হোম স্ক্রিনের নাম বা প্রোফাইল তালিকা থেকে ১ ট্যাপে প্রোফাইল বদলান।", "প্রতিটি প্রোফাইলের ব্যালেন্স, লেনদেন, লক্ষ্য ও ব্যাকআপ সম্পূর্ণ আলাদা থাকে।") else listOf("Tap 'Add Profile' to create a separate space with its own name, color, and optional PIN.", "Switch users in 1 tap from the Home header or Profile list.", "Each profile keeps completely separate balance, transactions, goals, and backups."),
+                exampleText = if (bn) "প্রতিদিন স্বয়ংক্রিয়ভাবে প্রতিটি প্রোফাইলের ৭ দিনের স্থানীয় ব্যাকআপ সংরক্ষিত থাকে।" else "Automatic daily local safety backups keep the last 7 snapshots per profile."
             )
             else -> entries.last()
         }

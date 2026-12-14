@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Savings
@@ -77,6 +78,7 @@ import com.example.ui.components.AnimatedMoneyEmptyState
 import com.example.ui.components.AnimatedTakaCounter
 import com.example.ui.components.GlassCard
 import com.example.ui.components.HeroTakaScene
+import com.example.ui.components.ProfileAvatarBadge
 import com.example.ui.components.ScreenHelpHeaderButton
 import com.example.ui.components.TakaActionTile
 import com.example.ui.components.TakaGoldCoin3D
@@ -108,11 +110,12 @@ fun HomeDashboardScreen(
     onToggleTheme: () -> Unit,
     onLoadSampleData: () -> Unit,
     onRemoveSampleData: () -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onOpenProfileSwitcher: () -> Unit = {}
 ) {
     val palette = LocalTakaPalette.current
     val lang = uiState.preferences.language
-    val avatarInitial = uiState.preferences.userName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "T"
+    val activeColorIndex = uiState.activeProfile?.avatarColorIndex ?: 0
     val density = LocalDensity.current.density
 
     val tilt by rememberGyroTilt(enabled = motionAllowed)
@@ -181,7 +184,15 @@ fun HomeDashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onOpenProfileSwitcher)
+                                .padding(vertical = 2.dp)
+                                .testTag("home_profile_switcher_trigger")
+                        ) {
                             Text(
                                 text = timeGreeting(strings),
                                 color = palette.textMuted,
@@ -189,15 +200,27 @@ fun HomeDashboardScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = uiState.preferences.userName,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                fontSize = 23.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = OutfitFontFamily,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = uiState.preferences.userName,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = OutfitFontFamily,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = strings.switchProfileButton,
+                                    tint = palette.goldPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
 
                         Row(
@@ -247,23 +270,15 @@ fun HomeDashboardScreen(
                                 )
                             }
 
-                            Box(
+                            ProfileAvatarBadge(
+                                name = uiState.preferences.userName,
+                                colorIndex = activeColorIndex,
+                                size = 44.dp,
+                                cornerRadius = 14.dp,
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Brush.linearGradient(listOf(palette.goldButtonStart, palette.goldButtonEnd)))
                                     .clickable { onNavigateToProfile() }
-                                    .testTag("home_avatar_profile"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = avatarInitial,
-                                    color = palette.onGold,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = OutfitFontFamily
-                                )
-                            }
+                                    .testTag("home_avatar_profile")
+                            )
                         }
                     }
                 }

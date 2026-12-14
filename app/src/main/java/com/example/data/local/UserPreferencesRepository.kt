@@ -54,6 +54,7 @@ data class CalcHistoryEntry(
 )
 
 data class UserPreferences(
+    val activeProfileId: Long = 1L,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val language: AppLanguage = AppLanguage.ENGLISH,
     val pinEnabled: Boolean = false,
@@ -86,6 +87,7 @@ data class UserPreferences(
 class UserPreferencesRepository(private val context: Context) {
 
     private object Keys {
+        val ACTIVE_PROFILE_ID = longPreferencesKey("active_profile_id")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val LANGUAGE = stringPreferencesKey("app_language")
         val PIN_ENABLED = booleanPreferencesKey("pin_enabled")
@@ -111,9 +113,18 @@ class UserPreferencesRepository(private val context: Context) {
         val EFFECTS_LEVEL = stringPreferencesKey("effects_level")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
         val SOUND_EFFECTS = booleanPreferencesKey("sound_effects_enabled")
+
+        fun scopedDemoKey(pid: Long) = if (pid <= 1L) IS_DEMO_LOADED else booleanPreferencesKey("p_${pid}_is_demo_loaded")
+        fun scopedBudgetsKey(pid: Long) = if (pid <= 1L) CATEGORY_BUDGETS else stringPreferencesKey("p_${pid}_category_budgets_json")
+        fun scopedChallengeModeKey(pid: Long) = if (pid <= 1L) CHALLENGE_MODE else stringPreferencesKey("p_${pid}_challenge_mode")
+        fun scopedChallengeBaseKey(pid: Long) = if (pid <= 1L) CHALLENGE_BASE else doublePreferencesKey("p_${pid}_challenge_base_amount")
+        fun scopedChallengeDoneKey(pid: Long) = if (pid <= 1L) CHALLENGE_DONE else stringPreferencesKey("p_${pid}_challenge_done_json")
+        fun scopedChallengeGoalKey(pid: Long) = if (pid <= 1L) CHALLENGE_GOAL_ID else longPreferencesKey("p_${pid}_challenge_linked_goal_id")
+        fun scopedAutoBackupKey(pid: Long) = if (pid <= 1L) LAST_AUTO_BACKUP else longPreferencesKey("p_${pid}_last_auto_backup_millis")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
+        val pid = (prefs[Keys.ACTIVE_PROFILE_ID] ?: 1L).coerceAtLeast(1L)
         val defaultCode = prefs[Keys.WALLET_CODE] ?: generateWalletCode()
         val legacyReduce = prefs[Keys.REDUCE_MOTION] ?: false
         val parsedEffects = prefs[Keys.EFFECTS_LEVEL]?.let { raw ->
@@ -121,6 +132,7 @@ class UserPreferencesRepository(private val context: Context) {
         } ?: if (legacyReduce) EffectsLevel.OFF else EffectsLevel.FULL
 
         UserPreferences(
+            activeProfileId = pid,
             themeMode = runCatching {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name)
             }.getOrDefault(ThemeMode.DARK),
@@ -133,20 +145,20 @@ class UserPreferencesRepository(private val context: Context) {
             pinLockoutUntilMillis = prefs[Keys.PIN_LOCKOUT_UNTIL] ?: 0L,
             userName = prefs[Keys.USER_NAME] ?: "My Wallet",
             walletCode = defaultCode,
-            isDemoDataLoaded = prefs[Keys.IS_DEMO_LOADED] ?: false,
+            isDemoDataLoaded = prefs[Keys.scopedDemoKey(pid)] ?: false,
             hasUsedSampleData = prefs[Keys.HAS_USED_SAMPLE] ?: false,
             hasSeededInitialData = prefs[Keys.HAS_SEEDED] ?: false,
             hasCompletedOnboarding = prefs[Keys.HAS_ONBOARDING] ?: false,
             hasSeenOpeningIntro = prefs[Keys.HAS_SEEN_INTRO] ?: false,
             hasCompletedCoachMarks = prefs[Keys.HAS_COACH_MARKS] ?: false,
-            lastAutoBackupMillis = prefs[Keys.LAST_AUTO_BACKUP] ?: 0L,
-            categoryBudgets = decodeDoubleMap(prefs[Keys.CATEGORY_BUDGETS], DEFAULT_BUDGET_LIMITS),
+            lastAutoBackupMillis = prefs[Keys.scopedAutoBackupKey(pid)] ?: 0L,
+            categoryBudgets = decodeDoubleMap(prefs[Keys.scopedBudgetsKey(pid)], DEFAULT_BUDGET_LIMITS),
             calcHistory = decodeCalcHistory(prefs[Keys.CALC_HISTORY]),
             favouriteTools = decodeStringSet(prefs[Keys.FAVOURITE_TOOLS]),
-            challengeMode = prefs[Keys.CHALLENGE_MODE] ?: "30_DAY",
-            challengeBaseAmount = prefs[Keys.CHALLENGE_BASE] ?: 100.0,
-            challengeCompletedDays = decodeIntSet(prefs[Keys.CHALLENGE_DONE]),
-            challengeLinkedGoalId = prefs[Keys.CHALLENGE_GOAL_ID] ?: 0L,
+            challengeMode = prefs[Keys.scopedChallengeModeKey(pid)] ?: "30_DAY",
+            challengeBaseAmount = prefs[Keys.scopedChallengeBaseKey(pid)] ?: 100.0,
+            challengeCompletedDays = decodeIntSet(prefs[Keys.scopedChallengeDoneKey(pid)]),
+            challengeLinkedGoalId = prefs[Keys.scopedChallengeGoalKey(pid)] ?: 0L,
             effectsLevel = parsedEffects,
             soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS] ?: false
         )
@@ -215,9 +227,33 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setActiveProfile(profileId: Long, profileName: String, pinEnabled: Boolean, pinHash: String) {
+        context.dataStore.edit {
+            it[Keys.ACTIVE_PROFILE_ID] = profileId
+            it[Keys.USER_NAME] = profileName.trim().ifEmpty { "My Wallet" }
+            it[Keys.PIN_ENABLED] = pinEnabled
+            it[Keys.PIN_HASH] = pinHash
+            it[Keys.PIN_FAILED_ATTEMPTS] = 0
+            it[Keys.PIN_LOCKOUT_UNTIL] = 0L
+        }
+    }
+
+    suspend fun clearScopedProfileData(profileId: Long) {
+        context.dataStore.edit {
+            it.remove(Keys.scopedDemoKey(profileId))
+            it.remove(Keys.scopedBudgetsKey(profileId))
+            it.remove(Keys.scopedChallengeModeKey(profileId))
+            it.remove(Keys.scopedChallengeBaseKey(profileId))
+            it.remove(Keys.scopedChallengeDoneKey(profileId))
+            it.remove(Keys.scopedChallengeGoalKey(profileId))
+            it.remove(Keys.scopedAutoBackupKey(profileId))
+        }
+    }
+
     suspend fun setDemoLoaded(isDemo: Boolean) {
         context.dataStore.edit {
-            it[Keys.IS_DEMO_LOADED] = isDemo
+            val pid = (it[Keys.ACTIVE_PROFILE_ID] ?: 1L).coerceAtLeast(1L)
+            it[Keys.scopedDemoKey(pid)] = isDemo
             if (isDemo) it[Keys.HAS_USED_SAMPLE] = true
         }
     }
@@ -235,20 +271,26 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setLastAutoBackupMillis(millis: Long) {
-        context.dataStore.edit { it[Keys.LAST_AUTO_BACKUP] = millis }
+        context.dataStore.edit {
+            val pid = (it[Keys.ACTIVE_PROFILE_ID] ?: 1L).coerceAtLeast(1L)
+            it[Keys.scopedAutoBackupKey(pid)] = millis
+        }
     }
 
     suspend fun setCategoryBudget(category: String, limit: Double) {
         context.dataStore.edit { prefs ->
-            val current = decodeDoubleMap(prefs[Keys.CATEGORY_BUDGETS], DEFAULT_BUDGET_LIMITS).toMutableMap()
+            val pid = (prefs[Keys.ACTIVE_PROFILE_ID] ?: 1L).coerceAtLeast(1L)
+            val key = Keys.scopedBudgetsKey(pid)
+            val current = decodeDoubleMap(prefs[key], DEFAULT_BUDGET_LIMITS).toMutableMap()
             current[category] = limit.coerceAtLeast(0.0)
-            prefs[Keys.CATEGORY_BUDGETS] = encodeDoubleMap(current)
+            prefs[key] = encodeDoubleMap(current)
         }
     }
 
     suspend fun replaceCategoryBudgets(budgets: Map<String, Double>) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.CATEGORY_BUDGETS] = encodeDoubleMap(budgets)
+            val pid = (prefs[Keys.ACTIVE_PROFILE_ID] ?: 1L).coerceAtLeast(1L)
+            prefs[Keys.scopedBudgetsKey(pid)] = encodeDoubleMap(budgets)
         }
     }
 
@@ -279,18 +321,23 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun updateChallengeConfig(mode: String, baseAmount: Double, linkedGoalId: Long) {
         context.dataStore.edit {
-            val prevMode = it[Keys.CHALLENGE_MODE] ?: "30_DAY"
-            it[Keys.CHALLENGE_MODE] = mode
-            it[Keys.CHALLENGE_BASE] = baseAmount.coerceAtLeast(1.0)
-            it[Keys.CHALLENGE_GOAL_ID] = linkedGoalId
+            val pid = (it[Keys.ACTIVE_PROFILE_ID] ?: 1L).coerceAtLeast(1L)
+            val modeKey = Keys.scopedChallengeModeKey(pid)
+            val prevMode = it[modeKey] ?: "30_DAY"
+            it[modeKey] = mode
+            it[Keys.scopedChallengeBaseKey(pid)] = baseAmount.coerceAtLeast(1.0)
+            it[Keys.scopedChallengeGoalKey(pid)] = linkedGoalId
             if (prevMode != mode) {
-                it[Keys.CHALLENGE_DONE] = "[]"
+                it[Keys.scopedChallengeDoneKey(pid)] = "[]"
             }
         }
     }
 
     suspend fun setChallengeCompletedDays(days: Set<Int>) {
-        context.dataStore.edit { it[Keys.CHALLENGE_DONE] = encodeIntSet(days) }
+        context.dataStore.edit {
+            val pid = (it[Keys.ACTIVE_PROFILE_ID] ?: 1L).coerceAtLeast(1L)
+            it[Keys.scopedChallengeDoneKey(pid)] = encodeIntSet(days)
+        }
     }
 
     suspend fun setEffectsLevel(level: EffectsLevel) {
@@ -308,6 +355,8 @@ class UserPreferencesRepository(private val context: Context) {
         if (storedHash.isEmpty()) return true
         return hashPin(enteredPin) == storedHash
     }
+
+    fun hashPinForProfile(pin: String): String = hashPin(pin)
 
     private fun hashPin(pin: String): String {
         val bytes = MessageDigest.getInstance("SHA-256")
